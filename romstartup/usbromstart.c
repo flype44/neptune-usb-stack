@@ -155,33 +155,55 @@ static void addInputClasses(struct Library *ps, CONST_STRPTR origin)
 static ULONG addHardware(struct Library *ps, CONST_STRPTR origin)
 {
     ULONG units = 0;
+    const char *end = romstartHcd.name + sizeof(romstartHcd.name);
 
-    for(ULONG unit = 0; ; unit++)
+    /* The slot may hold several names, each ended by its NUL, the list by an empty
+       name: the boards of one family do not all wire the same host controller (on
+       the BCM2712, the xHCIs of the RP1 or the OTG port of the SoC). */
+    for(const char *name = romstartHcd.name; name < end && *name; )
     {
-        APTR phw = psdAddHardware((STRPTR)romstartHcd.name, unit);
+        ULONG found = 0;
 
-        if(!phw)
+        for(ULONG unit = 0; ; unit++)
         {
-            if((unit + 1) >= HCD_PROBE_UNITS)
+            APTR phw = psdAddHardware((STRPTR)name, unit);
+
+            if(!phw)
             {
-                break;
+                if((unit + 1) >= HCD_PROBE_UNITS)
+                {
+                    break;
+                }
+                continue;
             }
-            continue;
+
+            KPRINTF(10, ("usbromstart: added %s unit %ld\n", (STRPTR)name, unit));
+            psdEnumerateHardware(phw);
+            found++;
         }
 
-        KPRINTF(10, ("usbromstart: added %s unit %ld\n", (STRPTR)romstartHcd.name, unit));
-        psdEnumerateHardware(phw);
-        units++;
+        if(found)
+        {
+            psdAddErrorMsg(RETURN_OK, (STRPTR)origin,
+                           "Started %ld %s unit(s) from ROM.", found, (STRPTR)name);
+        } else {
+            psdAddErrorMsg(RETURN_WARN, (STRPTR)origin,
+                           "No %s unit found.", (STRPTR)name);
+        }
+
+        units += found;
+
+        while(name < end && *name)
+        {
+            name++;
+        }
+        name++;
     }
 
-    if(units)
+    if(!units)
     {
-        psdAddErrorMsg(RETURN_OK, (STRPTR)origin,
-                       "Started %ld %s unit(s) from ROM.", units, (STRPTR)romstartHcd.name);
-    } else {
         psdAddErrorMsg(RETURN_WARN, (STRPTR)origin,
-                       "No %s unit found; USB is not available at boot.",
-                       (STRPTR)romstartHcd.name);
+                       "No host controller found; USB is not available at boot.");
     }
 
     return units;
